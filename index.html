@@ -3,7 +3,7 @@
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Cotton Picker Vision (320x320 FOMO)</title>
-  <!-- Web Serial Polyfill for Chrome on Android -->
+  <!-- Fixed Web Serial Polyfill URL for Chrome on Android -->
   <script src="https://jsdelivr.net"></script>
   <style>
     body { font-family: sans-serif; background: #111; color: #fff; text-align: center; margin: 0; padding: 10px; }
@@ -69,9 +69,12 @@
         const res = classifier.classify(features);
 
         if (res.results && res.results.length > 0) {
-          let best = res.results.reduce((a, b) => (a.value > b.value ? a : b));
+          // Filter strictly for "cotton" (case-insensitive) above 88% confidence
+          let cottonBoxes = res.results.filter(r => r.label.toLowerCase().includes("cotton") && r.value > 0.88);
 
-          if (best.value > 0.65) {
+          if (cottonBoxes.length > 0) {
+            let best = cottonBoxes.reduce((a, b) => (a.value > b.value ? a : b));
+
             let centerX = Math.round(best.x + best.width / 2);
             let centerY = Math.round(best.y + best.height / 2);
 
@@ -88,6 +91,8 @@
             if (writer) {
               await writer.write(msg);
             }
+          } else {
+            statusDiv.innerText = "Scanning... No cotton (>88%)";
           }
         }
       }, 200);

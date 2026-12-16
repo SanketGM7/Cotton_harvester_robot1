@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cotton Picker Vision (320x320 FOMO)</title>
+  <!-- Web Serial Polyfill for Chrome on Android -->
+  <script src="https://jsdelivr.net"></script>
+  <style>
+    body { font-family: sans-serif; background: #111; color: #fff; text-align: center; margin: 0; padding: 10px; }
+    canvas { width: 300px; height: 300px; border: 2px solid #0f0; border-radius: 8px; }
+    button { padding: 12px 20px; font-size: 16px; margin: 8px; border-radius: 6px; border: none; background: #28a745; color: white; }
+    #status { font-family: monospace; color: #0ff; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h3>Cotton Picker (320x320)</h3>
+  <button id="connectBtn">1. Connect ESP32 USB</button>
+  <button id="startBtn">2. Start Camera & AI</button>
+  <div id="status">Status: Waiting...</div><br>
+
+  <video id="video" width="320" height="320" autoplay playsinline style="display:none;"></video>
+  <canvas id="canvas" width="320" height="320"></canvas>
+
+  <script src="edge-impulse-standalone.js"></script>
+  <script src="run-impulse.js"></script>
+
+  <script>
+    let port, writer;
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const statusDiv = document.getElementById('status');
+
+    const serialAPI = navigator.serial || (window.WebSerialPolyfill && window.WebSerialPolyfill.serial);
+
+    document.getElementById('connectBtn').addEventListener('click', async () => {
+      try {
+        port = await serialAPI.requestPort();
+        await port.open({ baudRate: 115200 });
+        const encoder = new TextEncoderStream();
+        encoder.readable.pipeTo(port.writable);
+        writer = encoder.writable.getWriter();
+        statusDiv.innerText = "Status: ESP32 Connected!";
+      } catch (err) {
+        statusDiv.innerText = "USB Error: " + err;
+      }
+    });
+
+    document.getElementById('startBtn').addEventListener('click', async () => {
+      const classifier = new EdgeImpulseClassifier();
+      await classifier.init();
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment", width: 320, height: 320 }
+      });
+      video.srcObject = stream;
+      await video.play();
+      statusDiv.innerText = "Status: Running 320x320 FOMO...";
+
+      setInterval(async () => {
+        ctx.drawImage(video, 0, 0, 320, 320);
+        const imgData = ctx.getImageData(0, 0, 320, 320);
+
+        let features = [];
+        for (let i = 0; i < imgData.data.length; i += 4) {
+          features.push((imgData.data[i] << 16) | (imgData.data[i + 1] << 8) | imgData.data[i + 2]);
+        }
+
+        const res = classifier.classify(features);
+
+        if (res.results && res.results.length > 0) {
+          let best = res.results.reduce((a, b) => (a.value > b.value ? a : b));
+
+          if (best.value > 0.65) {
+            let centerX = Math.round(best.x + best.width / 2);
+            let centerY = Math.round(best.y + best.height / 2);
+
+            // Draw FOMO target dot on screen
+            ctx.fillStyle = "#00FF00";
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, 8, 0, 2 * Math.PI);
+            ctx.fill();
+
+            // Send X, Y, and Confidence% to ESP32
+            let msg = `${centerX},${centerY},${Math.round(best.value * 100)}\n`;
+            statusDiv.innerText = `Cotton: X=${centerX}, Y=${centerY} (${Math.round(best.value * 100)}%)`;
+
+            if (writer) {
+              await writer.write(msg);
+            }
+          }
+        }
+      }, 200);
+    });
+  </script>
+</body>
+</html>
